@@ -13,6 +13,9 @@ Guía operativa y técnica para agentes de IA que colaboran en el desarrollo, ma
 
 ## 2. Antes de tocar código
 
+- Lee `docs/diseno-y-arquitectura.md`: capas, flujos, seguridad y despliegue.
+- Lee `docs/API.md`: contacto, salud y documentación.
+
 **CodeGraph** (índice de símbolos del repo): usa `codegraph_explore` (`query`, `maxFiles`, `projectPath`) antes de un grep masivo o de leer varios archivos; devuelve fuente verbatim, rutas de llamada e impacto.
 
 - `codegraph sync /home/ivan/software-dev/ivandev-srvcs` tras editar, pull o cambiar de rama (incremental, uso normal).
@@ -117,15 +120,20 @@ ivandev-srvcs/
 
 ## 5. Arquitectura y flujo de datos
 
-### 5.1 Backend desacoplado con inyección de dependencias
+| Dimensión | Valor |
+| :--- | :--- |
+| **Tipo de aplicación** | Sitio estático (Astro) + Edge BFF (Hono) |
+| **Arquitectura** | SSG + BFF con inyección de dependencias (SOLID) |
+| **Modelo de datos** | Sin DB; contacto → Resend |
+| **Renderizado** | SSG (Astro) |
+| **Estado** | Mínimo (tema/idioma en `localStorage`) |
+| **i18n** | Paraglide (`es`/`en`) |
+| **Auth** | No aplica (público) |
+| **Rate limiting** | Por IP |
+| **Validación** | Zod |
+| **Migraciones** | No aplica (sin DB) |
 
-Todo el backend en `functions/` sigue principios SOLID:
-
-- `IEmailService`: contrato abstracto para envío de correos (implementado por `ResendEmailService`).
-- `IVerificationService`: contrato abstracto para validación anti-bot (implementado por `TurnstileVerificationService`).
-- `ContactService`: orquestador que recibe las dependencias en su constructor (`new ContactService(emailService, verificationService)`), lo que permite tests unitarios con mocks sin tocar APIs externas.
-
-### 5.2 Seguridad del formulario de contacto
+### 5.1 Seguridad del formulario de contacto
 
 El endpoint `POST /api/send-email` ejecuta cuatro barreras:
 
@@ -136,16 +144,11 @@ El endpoint `POST /api/send-email` ejecuta cuatro barreras:
 
 Complementan el flujo el `RateLimiter` por IP y el manejo uniforme de errores 404/500 en JSON de `_middleware/errors.ts`.
 
-### 5.3 Optimización de imágenes con Cloudflare
+### 5.2 Imágenes
 
 El helper `getCloudflareImage` en `src/utils/images.ts` normaliza y genera URLs responsivas (`srcset` con 400w, 800w, 1200w) para consumir el optimizador de imágenes al vuelo de Cloudflare (`/cdn-cgi/image/format=auto,width=...`).
 
-### 5.4 Internacionalización con Paraglide JS
 
-- **Paraglide JS** (`@inlang/paraglide-js`) se integra en Vite vía `paraglideVitePlugin` en `astro.config.mjs`.
-- Los mensajes se definen en `messages/es.json` (idioma origen) y `messages/en.json`.
-- Las funciones de traducción tipadas y tree-shakeable se importan desde `@/paraglide/messages` (`import * as m from "@/paraglide/messages"`).
-- La ruta `/` sirve español (`defaultLocale`) y `/en/` sirve inglés.
 
 ## 6. Variables de entorno
 
@@ -187,6 +190,18 @@ bun run test
 
 ## 8. Convenciones y reglas críticas
 
+### 8.1 Ejecución de checks
+
+- No ejecutar tests ni linter de forma reactiva tras cada cambio; acumula los cambios y corre todo una sola vez al final.
+
+### 8.2 Estilo de código
+
+- Español en código, comentarios y documentación.
+- Tipado estricto: sin `any`; interfaces explícitas.
+- Comentarios de una línea explicando el *por qué*.
+
+### 8.3 Reglas de negocio y seguridad
+
 - **Gestor de paquetes:** usa siempre **Bun**; no ejecutes `npm`, `yarn` ni `pnpm`.
 - **Código generado:** `src/paraglide/` se compila automáticamente; no lo edites a mano.
 - **Seguridad fail-closed:** no elimines ni relajes ninguna de las cuatro barreras de `POST /api/send-email` (honeypot, Zod, Turnstile, Resend) ni el `RateLimiter`.
@@ -204,6 +219,8 @@ bun run test
 
 ## 10. CI/CD
 
-- Pushes a `develop` o `main` ejecutan en paralelo `lint` y `test`.
-- Pushes a `main`: al pasar `lint` y `test`, se dispara el despliegue automático a Cloudflare Pages mediante `cloudflare/wrangler-action@v4`.
-- El setup usa la Composite Action `.github/actions/setup` (Node 24, Bun 1.3.14, caché de `bun.lock`).
+- **Disparadores:** `push` y `pull_request` a `main`/`develop`; `concurrency` con cancelación de ejecuciones previas.
+- **Jobs (`.github/workflows/ci-cd.yml`):** `lint` → `test` → `deploy`.
+  - `deploy` publica en **Cloudflare Pages** (`wrangler pages deploy dist/ --project-name=ivandev-srvcs --branch=main`) solo en `push` a `main` y con todo verde.
+- **Setup:** composite `.github/actions/setup` (Node 24, Bun 1.3.14, caché de `bun.lock`).
+- **Escaneo de secretos:** `gitleaks` (workflow reutilizable `ivndv/.github`).
